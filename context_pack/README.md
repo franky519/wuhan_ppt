@@ -18,6 +18,13 @@
 
 ## 映射文件（PPT 页 ↔ 讲稿）
 
-已提供映射清单模板：`./context_pack/mappings/ppt_transcript_map.yml`
+已提供两类映射文件：
 
-用于逐步补齐“第 X 页 PPT ↔ 转写稿时间段/段落”的对应关系，让 AI 能一眼定位：某一页 PPT 应该参考讲稿的哪一段。
+- `./context_pack/mappings/ppt_transcript_map.yml`：时间段映射源文件（人工维护）。
+- `./context_pack/mappings/ppt_transcript_map_expanded.yml`：自动展开后的富文本映射（含 `excerpt`）。
+
+生成命令：
+
+```bash
+python3 tools/expand_ppt_transcript_map.py
+```

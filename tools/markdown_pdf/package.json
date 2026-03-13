@@ -1,0 +1,14 @@
+{
+  "name": "markdown-pdf-renderer",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Render markdown files to PDF with a stable local stylesheet.",
+  "scripts": {
+    "render": "node render.js",
+    "render:handouts": "node render.js ../../docs/supporting/05_学员实操手册_第一批_浅层体验.md ../../docs/supporting/05_学员实操手册_第二批_中层体验.md ../../docs/supporting/05_学员实操手册_第三批_深层体验.md --out-dir ../../exports/pdf_handouts"
+  },
+  "dependencies": {
+    "markdown-it": "^14.1.0",
+    "puppeteer": "^24.4.0"
+  }
+}

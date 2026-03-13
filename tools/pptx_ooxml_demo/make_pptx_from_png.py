@@ -11,6 +11,34 @@ import zipfile
 SLIDE_CX = 12_192_000  # 13.333 in * 914400 EMU/in (16:9 widescreen)
 SLIDE_CY = 6_858_000   # 7.5 in * 914400 EMU/in
 
+LEARNING_PARTS: tuple[str, ...] = (
+    "[Content_Types].xml",
+    "_rels/.rels",
+    "ppt/presentation.xml",
+    "ppt/_rels/presentation.xml.rels",
+    "ppt/slides/slide1.xml",
+    "ppt/slides/_rels/slide1.xml.rels",
+    "ppt/slideLayouts/slideLayout1.xml",
+    "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+    "ppt/slideMasters/slideMaster1.xml",
+    "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+    "ppt/theme/theme1.xml",
+)
+
+LEARNING_PART_DESCRIPTIONS: dict[str, str] = {
+    "[Content_Types].xml": "总清单：告诉 Office 每个部件是什么类型。",
+    "_rels/.rels": "压缩包总入口：先把 PowerPoint 引到 ppt/presentation.xml。",
+    "ppt/presentation.xml": "整份 PPT 的总目录：有哪些页、页面尺寸多大。",
+    "ppt/_rels/presentation.xml.rels": "presentation.xml 的关系表：把 rId 映射到具体 slide/master。",
+    "ppt/slides/slide1.xml": "第 1 页的内容：这一页有哪些对象、坐标是多少。",
+    "ppt/slides/_rels/slide1.xml.rels": "第 1 页的关系表：图片、版式等外部引用在这里解开。",
+    "ppt/slideLayouts/slideLayout1.xml": "版式：这一页默认套用的页面骨架。",
+    "ppt/slideLayouts/_rels/slideLayout1.xml.rels": "版式的关系表：继续连到 slide master。",
+    "ppt/slideMasters/slideMaster1.xml": "母版：整份 PPT 更上层的公共规则。",
+    "ppt/slideMasters/_rels/slideMaster1.xml.rels": "母版的关系表：继续连到 theme。",
+    "ppt/theme/theme1.xml": "主题：颜色、字体、线条等风格变量。",
+}
+
 
 def _utc_w3cdtf_now() -> str:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -23,6 +51,64 @@ def _read_bytes(path: pathlib.Path) -> bytes:
 
 def _xml_header() -> str:
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+
+
+def _flatten_part_name(part_name: str) -> str:
+    return part_name.replace("/", "__")
+
+
+def _build_learning_readme(*, pptx_name: str, selected_parts: tuple[str, ...]) -> str:
+    lines = [
+        "# `tools/pptx_ooxml_demo/out/` 目录说明",
+        "",
+        f"这里存放 `{pptx_name}` 的教学版拆解结果。",
+        "",
+        "- `ooxml_demo.pptx` 是最终可打开的 PPT 文件。",
+        "- 旁边这些 XML 不是“完整解压目录”，而是为了教学从 `.pptx` 里挑出来的关键部件。",
+        "- 文件名做了拍平处理，便于直接在仓库里点开看。",
+        "",
+        "拍平规则很简单：",
+        "",
+        "- 压缩包内部路径里的 `/` 会被替换成 `__`。",
+        "- 例如 `ppt/slides/_rels/slide1.xml.rels` 会变成 `ppt__slides___rels__slide1.xml.rels`。",
+        "",
+        "本目录建议按下面顺序阅读：",
+        "",
+    ]
+
+    for index, part_name in enumerate(selected_parts, start=1):
+        flat_name = _flatten_part_name(part_name)
+        description = LEARNING_PART_DESCRIPTIONS.get(part_name, "关键教学部件。")
+        lines.append(f"{index}. `{flat_name}` <- `{part_name}`：{description}")
+
+    lines.extend(
+        [
+            "",
+            "如果你想把它当成一份 PPT 工程来看，最关键的链路是：",
+            "",
+            "- `_rels__.rels` -> `ppt__presentation.xml`",
+            "- `ppt__presentation.xml` -> `ppt___rels__presentation.xml.rels`",
+            "- `ppt___rels__presentation.xml.rels` -> `ppt__slides__slide1.xml`",
+            "- `ppt__slides__slide1.xml` -> `ppt__slides___rels__slide1.xml.rels`",
+            "- `ppt__slides___rels__slide1.xml.rels` -> 图片文件 / 版式文件",
+        ]
+    )
+
+    return "\n".join(lines) + "\n"
+
+
+def export_learning_view(*, pptx_path: pathlib.Path, out_dir: pathlib.Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    with zipfile.ZipFile(pptx_path) as zf:
+        for part_name in LEARNING_PARTS:
+            flat_name = _flatten_part_name(part_name)
+            (out_dir / flat_name).write_bytes(zf.read(part_name))
+
+    (out_dir / "README.md").write_text(
+        _build_learning_readme(pptx_name=pptx_path.name, selected_parts=LEARNING_PARTS),
+        encoding="utf-8",
+    )
 
 
 def build_pptx(*, png_path: pathlib.Path, pptx_path: pathlib.Path) -> None:
@@ -405,6 +491,8 @@ def build_pptx(*, png_path: pathlib.Path, pptx_path: pathlib.Path) -> None:
         for name, data in files.items():
             zf.writestr(name, data)
 
+    export_learning_view(pptx_path=pptx_path, out_dir=pptx_path.parent)
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(
@@ -426,4 +514,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

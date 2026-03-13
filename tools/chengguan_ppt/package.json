@@ -1,0 +1,13 @@
+{
+  "name": "chengguan-ppt-builder",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Generate the chengguan AI exchange deck as a PPTX file.",
+  "type": "commonjs",
+  "scripts": {
+    "build": "node generate.js"
+  },
+  "dependencies": {
+    "pptxgenjs": "^4.0.1"
+  }
+}

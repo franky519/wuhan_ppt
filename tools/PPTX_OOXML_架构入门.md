@@ -1,233 +1,477 @@
-# PPTX（OOXML）架构小白入门：把 PPT 当成“压缩包里的工程文件”
+# PPTX（OOXML）架构入门：按 demo 文件一步一步看懂一份 PPT
 
-（本文件位于 `tools/`，用于与课程内容文档隔离。）
+（本文件位于 `tools/`，用于和课程正文隔离。）
 
-适用对象：**完全小白**，想弄明白“代码生成 PPT 到底在改什么”。  
-你会收获：能看懂 `.pptx` 里哪些文件管什么、`x/y/cx/cy` 是怎么控制位置的、为什么有一堆看似“链接”的 `http://schemas...`。
-
----
-
-## 0. 一句话先讲明白
-
-**`.pptx` 不是一个“神秘二进制文件”，它本质是一个 ZIP 压缩包**：  
-里面放着很多 XML（描述“这一页有哪些东西、每个东西摆在哪”）+ 图片/音频等资源文件。  
-PowerPoint 打开 `.pptx` 时，会按这些 XML 把页面“画出来”。
-
-你可以把它类比成：
-
-- 网页：`HTML(结构) + CSS(样式) + 浏览器(渲染引擎)`
-- PPTX：`Slide XML(结构) + Theme/Master/Layout(样式/模板) + PowerPoint(渲染引擎)`
-
-最大的差异：**PPT 更像“画板/海报/SVG”**，大量布局是“绝对坐标摆放”，不像网页那样默认是流式排版。
+适用对象：完全小白，想先看懂“PPT 到底由哪些文件拼出来”。  
+本文目标：不是背术语，而是让你能顺着仓库里的 demo 文件，亲手把一份 PPT 的主干结构看明白。
 
 ---
 
-## 1. OOXML / OpenXML / PPTX：这些词到底是什么关系？
+## 0. 先给一句最重要的结论
 
-- **OOXML（Office Open XML）**：微软 Office 文档的开放标准之一（Word/Excel/PPT 都有对应的 XML 规范）。
-- **PPTX**：PowerPoint 的 OOXML 文件格式（`.pptx`）。  
-- 你看到的那些 `http://schemas.openxmlformats.org/...`：  
-  **不是上网链接**，而是标准里用来“全局唯一命名”的标识符（类似“身份证号”），PowerPoint 用它来识别 XML 标签属于哪套语法、关系是什么类型。
+**`.pptx` 本质上就是一个 ZIP 压缩包。**
 
----
+里面有两类东西：
 
-## 2. PPTX 的“工程结构”总览（最重要的一张地图）
+- XML：告诉 PowerPoint 这一页有什么、摆在哪里、引用了什么
+- 资源文件：图片、音频、图表数据等
 
-一个典型 `.pptx` 解压后大概长这样（简化版）：
+你可以把它理解成：
 
-```
-[Content_Types].xml         # 清单：告诉 Office 每种文件/部件是什么类型
-_rels/.rels                 # 总入口关系：指向 ppt/presentation.xml 等
-docProps/
-  core.xml                  # 标题、作者、创建时间等元数据
-  app.xml                   # 应用信息、页数等
-ppt/
-  presentation.xml          # “这份演示文稿”本体：有哪些 slide、页面尺寸等
-  _rels/presentation.xml.rels
-                            # presentation 的关系表：指向 slide、master、theme...
-  slides/
-    slide1.xml              # 第 1 页：有哪些形状/文本框/图片，它们在哪里
-    _rels/slide1.xml.rels    # 第 1 页的关系表：这页引用了哪些图片、版式等
-  slideMasters/
-    slideMaster1.xml        # 母版：统一的“骨架/全局规则”
-    _rels/slideMaster1.xml.rels
-  slideLayouts/
-    slideLayout1.xml        # 版式：标题页/正文页/两栏页等占位符布局
-    _rels/slideLayout1.xml.rels
-  theme/
-    theme1.xml              # 主题：颜色、字体等“设计系统”
-  media/
-    image1.png              # 图片资源
-```
+- `presentation.xml`：整份 PPT 的总目录
+- `slide1.xml`：第 1 页的施工图
+- `slide1.xml.rels`：第 1 页的外链清单
 
-你可以记住三个“胶水”概念（非常关键）：
-
-1) **`[Content_Types].xml` = 目录/清单**  
-   没它，Office 可能不知道某个 XML 属于“slide”还是“theme”，文件就打不开或报错。
-
-2) **`.rels` = 路由表/外键表**  
-   PPT 的 XML 里经常只写 `rId2` 这种“引用号”，真正指向哪个文件在同目录的 `.rels` 里。
-
-3) **`presentation.xml` = 主目录**  
-   它列出“这份 PPT 有哪些 slide、尺寸多大、引用哪个 master”。
+真正难的地方不是“文件格式有多神秘”，而是 PPT 很像“手工摆盒子”，大量对象都靠绝对坐标控制。
 
 ---
 
-## 3. 关系（Relationship）怎么理解？——把 `rId` 当作“插线板插口”
+## 1. 先说明：本仓库里的 `out/` 不是完整解压目录
 
-PPTX 里最常见的套路是：
+先看这个目录：
 
-- 在页面 XML 里写：`r:embed="rId2"`
-- 在 `slide1.xml.rels` 里写：`Id="rId2" Target="../media/image1.png"`
+- `tools/pptx_ooxml_demo/out/ooxml_demo.pptx`
+- `tools/pptx_ooxml_demo/out/README.md`
 
-你可以把它想象成：
+这里有两层东西：
 
-- `rId2` 是“插口编号”
-- `.rels` 文件告诉你：这个插口连到哪条线（哪个资源文件）
-- `Type=".../image"` 告诉你这条线的“类型”（图片/版式/主题……）
+1. `ooxml_demo.pptx`
+   这是真正的 PPT 文件。
 
-这样做的好处是：**页面内容和资源文件解耦**，引用关系统一管理。
+2. 旁边那些 XML
+   这是为了教学，从 `.pptx` 里抽出来的关键部件，不是完整解压后的所有文件。
+
+为了方便你直接在仓库里点开看，文件名做了“拍平”处理：
+
+- 压缩包内部原始路径：`ppt/slides/_rels/slide1.xml.rels`
+- 在 `out/` 里的展示文件名：`ppt__slides___rels__slide1.xml.rels`
+
+也就是说：
+
+- **内容是真实的**
+- **名字是为了教学改过的**
+
+这一点很重要。之前 demo 最容易让人误解的地方，就是容易把 `out/` 当成完整的解压结构。现在已经把关键链路补齐了，但你还是要知道：它是“教学视图”，不是完整工程目录。
 
 ---
 
-## 4. 一页 Slide 的核心：元素树（spTree）+ 绝对坐标（x/y/cx/cy）
+## 2. 先不要全看，先抓住 5 个最关键文件
 
-每一页 `ppt/slides/slideX.xml` 里，核心通常是：
+你第一次看，只盯住下面 5 个文件就够了：
 
-- `p:spTree`：这页所有“图形对象”的树（可以理解成图层列表）
-  - `p:sp`：shape（形状/文本框常在这里）
-  - `p:pic`：picture（图片）
-  - `p:graphicFrame`：图表、表格等复杂对象的框架
+1. `tools/pptx_ooxml_demo/out/_rels__.rels`
+2. `tools/pptx_ooxml_demo/out/ppt__presentation.xml`
+3. `tools/pptx_ooxml_demo/out/ppt___rels__presentation.xml.rels`
+4. `tools/pptx_ooxml_demo/out/ppt__slides__slide1.xml`
+5. `tools/pptx_ooxml_demo/out/ppt__slides___rels__slide1.xml.rels`
 
-### 4.1 位置和大小：`a:xfrm` 里的四个值
+它们分别像什么：
 
-最常见的定位写法在：
+- `_rels__.rels`：整份压缩包的“总入口”
+- `ppt__presentation.xml`：整份 PPT 的“目录页”
+- `ppt___rels__presentation.xml.rels`：目录页里那些 `rId` 到底指向谁
+- `ppt__slides__slide1.xml`：第 1 页本身长什么样
+- `ppt__slides___rels__slide1.xml.rels`：第 1 页里用到的图片和版式从哪来
+
+如果这 5 个你看懂了，后面的 `layout / master / theme` 只是往上再加一层公共规则。
+
+---
+
+## 3. 推荐阅读顺序：像追快递一样顺着“引用链”往下看
+
+最推荐这样看：
+
+1. 先看入口 `_rels__.rels`
+2. 再看总目录 `presentation.xml`
+3. 再看总目录的关系表 `presentation.xml.rels`
+4. 再看第 1 页 `slide1.xml`
+5. 最后看第 1 页的关系表 `slide1.xml.rels`
+
+你可以把 `rId` 想成“快递单号”：
+
+- XML 里只写 `rId2`
+- `.rels` 文件才告诉你 `rId2` 对应的是哪一个真实文件
+
+---
+
+## 4. 第一步：看 `_rels__.rels`，找到整份 PPT 的入口
+
+文件：
+
+- `tools/pptx_ooxml_demo/out/_rels__.rels`
+
+内容里最关键的是这句：
 
 ```xml
-<a:xfrm>
-  <a:off x="..." y="..."/>
-  <a:ext cx="..." cy="..."/>
-</a:xfrm>
+<Relationship Id="rId1"
+  Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+  Target="ppt/presentation.xml"/>
 ```
 
-含义是：
+大白话解释：
 
-- `x/y`：左上角坐标
-- `cx/cy`：宽/高（可以读作 *c* = “长”，*x* = 横向，*y* = 纵向）
+- `Target="ppt/presentation.xml"` 的意思是：真正的 PPT 主体在 `ppt/presentation.xml`
+- 所以 PowerPoint 打开这个压缩包时，不是到处乱找，而是先从这里进
 
-单位是 **EMU**（English Metric Unit）：
+你可以把它理解成：
 
-- `1 inch = 914400 EMU`
-- 16:9 宽屏常见页面尺寸（PowerPoint 内部）大概是：`cx=12192000, cy=6858000`
-
-所以你会发现：PPT 更像“画板摆盒子”，而不是网页那种自动排版。
+- `_rels__.rels` 是大楼门口的导览牌
+- 它先告诉你：请先去 `presentation.xml`
 
 ---
 
-## 5. 文本框到底怎么存？（从“盒子”到“文字”）
+## 5. 第二步：看 `presentation.xml`，知道这份 PPT 有哪些页
 
-一个文本框通常是 `p:sp`，并带 `p:txBody`：
+文件：
 
-- `p:spPr`：这个盒子的形状、位置、填充、边框……
-- `p:txBody`：文字内容（段落 `a:p`、文字运行 `a:r`、具体文本 `a:t`）
+- `tools/pptx_ooxml_demo/out/ppt__presentation.xml`
 
-文字样式常见在：
+最值得看的有两段。
 
-- `a:rPr`：字体大小 `sz`、加粗 `b`、颜色 `a:solidFill` 等
+第一段：
 
-注意：**换行、自动缩放（autofit）、段落间距**这些细节都能写，但“看起来刚刚好”往往需要大量调参，这也是“AI 生成 PPT 容易不精致”的根源之一。
-
----
-
-## 6. 为什么你会感觉“PPT 很开放、网页更规矩”？
-
-你这个直觉非常准确，可以这样记：
-
-### 网页：默认“流式排版”
-
-- 你写 `HTML + CSS`，浏览器会帮你做很多默认布局：换行、重排、响应式……
-- 你用 Tailwind/栅格系统时，基本等于把“留白、字号层级、对齐”做成了规则。
-
-### PPT：默认“绝对坐标画板”
-
-- 你要自己决定每个盒子摆哪、占多大、和别的盒子怎么对齐。
-- PPT 也有“规矩化”的方式：**Theme + Master + Layout + Placeholder**  
-  但一旦你绕开占位符，开始随意摆文本框/形状，就又回到“画板模式”了。
-
-一句话：**网页的“规矩”来自布局引擎和 CSS 规则；PPT 的“规矩”来自模板体系，但很多人实际用法是手工摆放。**
-
----
-
-## 7. Theme / Master / Layout：PPT 的“设计系统三件套”
-
-如果你希望“代码生成 PPT 又稳又好看”，最推荐走这条路：
-
-1) **Theme（主题）**：统一颜色、字体等“风格变量”
-2) **Master（母版）**：统一页眉页脚、logo、背景、通用占位符
-3) **Layout（版式）**：标题页/正文页/两栏页等具体占位符位置
-
-然后代码只做一件事：**往占位符里填内容**（像填表），而不是从零画每个盒子。
-
-这就是你说的“我就那几个固定模板”——这类场景非常适合让 AI/程序来做。
-
----
-
-## 8. 用本仓库的 demo 快速对照（从 0 到看懂 XML）
-
-我在仓库里放了一个最小 demo（用于学习结构，不追求美观）：
-
-- 生成脚本：`tools/pptx_ooxml_demo/make_pptx_from_png.py`
-- 生成产物：`tools/pptx_ooxml_demo/out/ooxml_demo.pptx`
-- 解出来的关键 XML：`tools/pptx_ooxml_demo/out/ppt__slides__slide1.xml`
-
-你可以在 `ppt__slides__slide1.xml` 里重点找两类东西：
-
-1) **图片引用**
-   - `a:blip r:embed="rId2"`：说明这张图的资源 id 是 `rId2`
-   - 去看 `ppt__slides___rels__slide1.xml.rels`：`rId2` 指向 `../media/image1.png`
-
-2) **位置/大小**
-   - 搜 `<a:off` 和 `<a:ext`：就是每个对象的 `x/y/cx/cy`
-
----
-
-## 9. 小白常见“坑”（你以后看起来更像专家）
-
-- **字体不一致/丢字**：不同电脑没有同一款字体；PPT 可能回退字体导致版式变化。
-- **自动换行不可控**：同一句话，字体/字号稍变就换行，版面就“崩”。
-- **单位是 EMU**：肉眼看不出数值含义，建议先用“模板占位符”减少你算坐标的次数。
-- **图层顺序（z-order）**：谁盖住谁取决于在 XML 里出现顺序/对象层级。
-- **图表/表格更复杂**：会引入更多部件（chart、embedded workbook 等），初学先别碰。
-
----
-
-## 10. 最推荐的“工程化路线”（给你的实操建议）
-
-如果你目标是“让 AI 自动出一份看起来靠谱的 PPT”，不要从“写 XML”起步，最好走：
-
-1) 先做出一个你满意的 `.pptx` 模板（母版/版式/占位符都整理好）
-2) 程序只负责：按页选择 layout → 填标题/要点/图片
-3) 最后人工做 5 分钟精修（校对、替换图片、微调字数）
-
-这样成功率最高、成本最低，也最符合你说的“固定版式反复用”的场景。
-
----
-
-## 11. 练习：不用 unzip，也能看 PPTX 里面有什么
-
-如果你电脑没有 `unzip`，用 Python 也能快速查看：
-
-```bash
-python3 - <<'PY'
-import zipfile
-from pathlib import Path
-pptx = Path("tools/pptx_ooxml_demo/out/ooxml_demo.pptx")
-with zipfile.ZipFile(pptx) as zf:
-    for name in sorted(zf.namelist())[:30]:
-        print(name)
-PY
+```xml
+<p:sldIdLst>
+  <p:sldId id="256" r:id="rId2"/>
+</p:sldIdLst>
 ```
 
+这表示：
+
+- 这份 PPT 里挂着一个 slide
+- 这个 slide 在这里只写成了 `rId2`
+- 具体 `rId2` 是哪一页，要去它自己的关系表里查
+
+第二段：
+
+```xml
+<p:sldSz cx="12192000" cy="6858000" type="screen16x9"/>
+```
+
+这表示：
+
+- 整份 PPT 的页面尺寸是 16:9
+- `cx` 是宽，`cy` 是高
+- 单位不是像素，而是 EMU
+
+先不用死记 EMU。你只要知道一件事：
+
+- **PPT 内部很喜欢用一套很大的整数来管位置和尺寸**
+- **所以它本质上更像画板，不像网页**
+
 ---
 
-如果你愿意，把你“常用的 3–5 个版式”截图/示例页发我（PNG 就行），我可以帮你把它们整理成“版式规格表”（每页字段、字数上限、占位符命名），这样你以后让 AI 生成内容 → 程序填模板，会非常稳。  
+## 6. 第三步：看 `presentation.xml.rels`，把 `rId2` 解开
+
+文件：
+
+- `tools/pptx_ooxml_demo/out/ppt___rels__presentation.xml.rels`
+
+这里最关键的是：
+
+```xml
+<Relationship Id="rId2"
+  Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide"
+  Target="slides/slide1.xml"/>
+```
+
+现在你就能把前面两步连起来了：
+
+1. `presentation.xml` 里说：我有一页，编号叫 `rId2`
+2. `presentation.xml.rels` 里说：`rId2` 实际上就是 `slides/slide1.xml`
+
+也就是说：
+
+- `presentation.xml` 负责“登记”
+- `presentation.xml.rels` 负责“翻译”
+
+所以一份 10 页或 40 页的 PPT，本质也只是这里会有更多 `slide`：
+
+- `slide1.xml`
+- `slide2.xml`
+- `slide3.xml`
+- ...
+
+原理不会变。
+
+---
+
+## 7. 第四步：看 `slide1.xml`，理解“这一页到底放了什么”
+
+文件：
+
+- `tools/pptx_ooxml_demo/out/ppt__slides__slide1.xml`
+
+这份 demo 的第 1 页很简单，只有两样东西：
+
+1. 一张铺满整页的图片
+2. 一个放在上面的文本框
+
+### 7.1 先看图片
+
+在这个文件里你会看到：
+
+```xml
+<p:pic>
+  ...
+  <p:blipFill>
+    <a:blip r:embed="rId2"/>
+  </p:blipFill>
+  <p:spPr>
+    <a:xfrm>
+      <a:off x="0" y="0"/>
+      <a:ext cx="12192000" cy="6858000"/>
+    </a:xfrm>
+  </p:spPr>
+</p:pic>
+```
+
+怎么理解：
+
+- `<p:pic>`：这是一张图片对象
+- `r:embed="rId2"`：这张图片的真实资源编号叫 `rId2`
+- `<a:off x="0" y="0"/>`：左上角从页面原点开始
+- `<a:ext cx="12192000" cy="6858000"/>`：宽高和整页一样大
+
+所以这张图片是“铺满整页”的背景图。
+
+### 7.2 再看文本框
+
+同一个文件里还有这段：
+
+```xml
+<p:sp>
+  ...
+  <a:xfrm>
+    <a:off x="914400" y="731520"/>
+    <a:ext cx="9144000" cy="822960"/>
+  </a:xfrm>
+  ...
+  <a:t>DEMO：这个文本框的位置/大小由 XML 的 x/y/cx/cy 控制</a:t>
+</p:sp>
+```
+
+怎么理解：
+
+- `<p:sp>`：这里是一块 shape，文本框通常也放在这里
+- `x / y`：左上角坐标
+- `cx / cy`：文本框宽高
+- `<a:t>`：真正显示出来的文本内容
+
+也就是说，你看到页面上一个文本框，其实背后就是：
+
+- 一块盒子
+- 一个坐标
+- 一段文字
+
+这也是代码生成 PPT 最常改的地方。
+
+---
+
+## 8. 第五步：看 `slide1.xml.rels`，把图片和版式解开
+
+文件：
+
+- `tools/pptx_ooxml_demo/out/ppt__slides___rels__slide1.xml.rels`
+
+这里你会看到两条关系：
+
+```xml
+<Relationship Id="rId1"
+  Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout"
+  Target="../slideLayouts/slideLayout1.xml"/>
+
+<Relationship Id="rId2"
+  Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+  Target="../media/image1.png"/>
+```
+
+这两条关系非常关键。
+
+第一条说明：
+
+- `rId1` 指向版式 `slideLayout1.xml`
+- 所以这页并不是完全脱离模板单独存在
+
+第二条说明：
+
+- `rId2` 指向图片 `image1.png`
+- 所以前面 `slide1.xml` 里那个 `<a:blip r:embed="rId2"/>`，现在终于知道真实图片是谁了
+
+把这两份文件合起来，你就能读懂一句完整的话：
+
+1. `slide1.xml` 说：我这里放了一张图，编号 `rId2`
+2. `slide1.xml.rels` 说：`rId2` 就是 `../media/image1.png`
+
+这就是 OOXML 里最常见的套路：
+
+- 正文 XML 只写编号
+- `.rels` 文件负责解编号
+
+---
+
+## 9. 第六步：再往上一层，看 `layout / master / theme`
+
+如果你继续往上看，还会遇到这几层：
+
+- `tools/pptx_ooxml_demo/out/ppt__slideLayouts__slideLayout1.xml`
+- `tools/pptx_ooxml_demo/out/ppt__slideMasters__slideMaster1.xml`
+- `tools/pptx_ooxml_demo/out/ppt__theme__theme1.xml`
+
+可以先这样理解：
+
+- `slideLayout`：这一页默认用哪种版式
+- `slideMaster`：整份 PPT 更公共的页面骨架
+- `theme`：颜色、字体、线条这些风格变量
+
+如果你把 PPT 想成装修：
+
+- `theme` 像配色和字体规范
+- `master` 像整套房子的硬装规则
+- `layout` 像某个房间的常见摆法
+- `slide` 才是这一页真正放进去的内容
+
+对“AI 能不能按你习惯生成 PPT”这个问题，真正关键的，其实就是这 3 层。
+
+---
+
+## 10. 如果是 10 页、30 页、40 页的 PPT，大致结构会怎样
+
+结构不会换一套新逻辑，只是“同样的模式重复很多次”。
+
+完整一点的 PPT 大概会像这样：
+
+```text
+[Content_Types].xml
+_rels/.rels
+docProps/
+  core.xml
+  app.xml
+ppt/
+  presentation.xml
+  _rels/presentation.xml.rels
+  slides/
+    slide1.xml
+    slide2.xml
+    slide3.xml
+    ...
+    slide40.xml
+    _rels/
+      slide1.xml.rels
+      slide2.xml.rels
+      ...
+  slideLayouts/
+  slideMasters/
+  theme/
+  media/
+    image1.png
+    image2.png
+    image3.png
+    ...
+```
+
+页数一多，变化主要体现在这几件事：
+
+- `presentation.xml` 里会登记更多页
+- `presentation.xml.rels` 里会有更多 slide 映射
+- 每一页都有自己的 `slideN.xml`
+- 每一页通常也有自己的 `slideN.xml.rels`
+- 图片、图表、媒体会越来越多
+
+也就是说：
+
+- **页数变多，结构主要是重复**
+- **复杂度真正上升的地方，通常是图表、表格、动画、备注页、媒体资源**
+
+---
+
+## 11. 这个 demo 证明了什么，没证明什么
+
+### 它证明了什么
+
+- `.pptx` 确实就是由一堆 XML 和资源文件组成
+- 一页 PPT 的图片、文本框、坐标、引用关系都能直接用 XML 表达
+- `rId` 和 `.rels` 是理解 OOXML 的关键
+
+### 它没证明什么
+
+- 它没有证明“复杂 PPT 可以轻松自动生成”
+- 它没有覆盖图表、表格、动画、备注、批注这些更复杂对象
+- 它没有证明“只会写 XML 就能稳定做出符合个人审美的 PPT”
+
+所以这份 demo 的定位应该是：
+
+- **适合学结构**
+- **不适合直接拿来当完整生产方案**
+
+---
+
+## 12. AI 到底能不能生成“符合我习惯”的 PPT
+
+先给最务实的结论：
+
+**能做出一个可用初稿，但很难在“从 0 开始”时就自动长成你最习惯的样子。**
+
+原因不是 AI 不聪明，而是 PPT 这件事有两个难点：
+
+1. 内容组织
+   AI 比较擅长。
+
+2. 版面审美和个人习惯
+   AI 没那么稳，因为很多习惯其实没有被你明确写出来。
+
+比如这些偏好，你平时自己可能都没有完全说清楚：
+
+- 标题喜欢顶左还是居中
+- 一页最多放几条 bullet
+- 图片偏满版还是留白
+- 小标题和正文的字号差多少
+- 哪些页用图，哪些页只用字
+
+如果让 AI 从零“自由发挥”，常见结果是：
+
+- 信息不少
+- 结构也像回事
+- 但不够像你
+
+### 哪种情况下，AI 更容易做得像你
+
+最稳的是这条路：
+
+1. 你先准备 3 到 5 个固定版式
+2. 每个版式明确标题区、正文区、图片区、字数上限
+3. AI 只负责选版式和填内容
+4. 最后你人工微调 5 到 10 分钟
+
+这样 AI 做出来的 PPT，才更容易“像你的习惯”，而不是“像某种通用模板”。
+
+一句话总结：
+
+- **让 AI 从零做美观 PPT，不稳**
+- **让 AI 往你的模板里填内容，稳很多**
+
+---
+
+## 13. 小白最推荐的学习路线
+
+如果你现在还是第一次看 demo，最推荐按这个顺序学：
+
+1. 先只看 `_rels__.rels`
+   搞懂入口在哪里。
+
+2. 再看 `presentation.xml` 和 `presentation.xml.rels`
+   搞懂整份 PPT 怎么挂很多页。
+
+3. 再看 `slide1.xml` 和 `slide1.xml.rels`
+   搞懂“页面内容”和“资源引用”怎么配合。
+
+4. 最后再看 `layout / master / theme`
+   搞懂模板体系为什么决定了“像不像你的习惯”。
+
+如果你愿意，下一步最适合做的不是继续看抽象概念，而是直接拿这份 demo 做两个小实验：
+
+1. 改 `slide1.xml` 里的文本内容
+2. 改文本框的 `x / y / cx / cy`
+
+这样你会最快建立直觉：  
+**原来 PPT 在底层，真的就是“盒子 + 坐标 + 引用关系”。**

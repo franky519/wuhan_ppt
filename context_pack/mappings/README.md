@@ -1,29 +1,34 @@
 # 映射文件说明：PPT 页 ↔ 讲稿（转写）
 
-本目录用于维护“PPT 每一页 ↔ 讲师在讲哪一段”的对应关系，目标是让 AI 能快速定位：
+本目录用于维护“PPT 每一页 ↔ 讲师在讲哪一段”的对应关系，目标是让 AI 能直接读取对应内容，而不是只看到时间戳。
 
-- **看到某一页 PPT（或图片）** → 能跳到讲稿的**对应时间段/段落**
-- **读到讲稿某一段** → 能反查当时对应的**PPT 页面**
+## 文件说明
 
-## 推荐做法（面向转写稿）
+- `ppt_transcript_map.yml`：人工维护的主映射文件，核心是 `start/end` 时间段。
+- `ppt_transcript_map_expanded.yml`：自动生成文件，在每个 `transcript_refs` 下增加 `excerpt`（该时间段对应的真实转写文本）。
 
-转写稿通常带时间戳，因此对应关系优先用 **时间段** 表达：
+## 推荐工作流
 
-- `start` / `end`：`HH:MM:SS`
-- 允许一个 PPT 页对应多个时间段（例如讲着讲着回扣上一页）
+1. 先在 `ppt_transcript_map.yml` 维护好 `start/end/speaker/note`。
+2. 运行脚本生成富文本映射文件：
 
-## 填写示例
+```bash
+python3 tools/expand_ppt_transcript_map.py
+```
 
-在 `ppt_transcript_map.yml` 里找到对应的 `id`，把 `transcript_refs` 从空数组补成时间段列表即可：
+3. 默认输出为 `ppt_transcript_map_expanded.yml`；如果要直接覆盖源文件可用：
+
+```bash
+python3 tools/expand_ppt_transcript_map.py --inplace
+```
+
+## 字段示例
 
 ```yml
 transcript_refs:
-  - start: "00:01:50"
-    end: "00:03:00"
+  - start: "00:10:42"
+    end: "00:12:09"
     speaker: "聂家辉"
-    note: "这一页在讲：提示词的意义 / 接口语言"
+    note: "核心心法：把 AI 当成高材生下属"
+    excerpt: "首先来细讲一下核心心法……"
 ```
-
-## 文件
-
-- `ppt_transcript_map.yml`：当前仓库素材的映射清单（先列全页面，逐步补齐对应时间段即可）。
